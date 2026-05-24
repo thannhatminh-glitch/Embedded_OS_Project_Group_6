@@ -1,0 +1,1 @@
+cmd_/home/duycuong/Embedded_OS_Project/drivers/i2c/Module.symvers := sed 's/ko$$/o/' /home/duycuong/Embedded_OS_Project/drivers/i2c/modules.order | scripts/mod/modpost -m -a   -o /home/duycuong/Embedded_OS_Project/drivers/i2c/Module.symvers -e -i Module.symvers   -T -

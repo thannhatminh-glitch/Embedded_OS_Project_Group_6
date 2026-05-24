@@ -1,0 +1,253 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <linux/i2c-dev.h>
+#include <stdint.h>
+#include <string.h>
+#include <time.h>
+
+/* ===================== CAU HINH HE THONG ===================== */
+#define I2C_DEV_PATH        "/dev/i2c-3"
+#define RELAY_DEV_PATH      "/dev/relay_dev"
+#define PIR_DEV_PATH        "/dev/pir_dev"
+
+#define OLED_ADDR           0x3C
+#define BH1750_ADDR         0x23
+
+
+#define LUX_TURN_ON         30.0f   
+#define LUX_TURN_OFF        150.0f  
+#define AUTO_OFF_TIMEOUT_S  300     
+
+
+#define LUX_AVG_SAMPLES     5
+#define PIR_DEBOUNCE_COUNT  3
+#define LOOP_INTERVAL_MS    500
+#define LUX_DISP_DEADBAND   5      
+
+/* ===================== FONT OLED ===================== */
+static const uint8_t font_mini[18][5] = {
+    {0x3E,0x51,0x49,0x45,0x3E}, /* 0 */  {0x00,0x42,0x7F,0x40,0x00}, /* 1 */
+    {0x42,0x61,0x51,0x49,0x46}, /* 2 */  {0x21,0x41,0x45,0x4B,0x31}, /* 3 */
+    {0x18,0x14,0x12,0x7F,0x10}, /* 4 */  {0x27,0x45,0x45,0x45,0x39}, /* 5 */
+    {0x3C,0x4A,0x49,0x49,0x30}, /* 6 */  {0x01,0x71,0x09,0x05,0x03}, /* 7 */
+    {0x36,0x49,0x49,0x49,0x36}, /* 8 */  {0x06,0x49,0x49,0x29,0x1E}, /* 9 */
+    {0x00,0x00,0x00,0x00,0x00}, /* */  {0x7F,0x40,0x40,0x40,0x40}, /* L */
+    {0x3F,0x40,0x40,0x40,0x3F}, /* u */  {0x63,0x14,0x08,0x14,0x63}, /* x */
+    {0x00,0x60,0x60,0x00,0x00}, /* . */  {0x3E,0x41,0x41,0x41,0x3E}, /* O */
+    {0x7F,0x04,0x08,0x10,0x7F}, /* N */  {0x7F,0x09,0x09,0x09,0x01}  /* F */
+};
+
+/* ===================== XU LY TIN HIEU NGAT KET THUC  ===================== */
+static volatile sig_atomic_t g_running = 1;
+static volatile int g_fd_relay   = -1;
+static volatile int g_relay_state = 0;
+
+static void signal_handler(int sig) {
+    (void)sig;
+    g_running = 0;
+}
+
+/* ===================== DRIVER GIAO TIEP OLED ===================== */
+static void oled_send_cmd(int fd, uint8_t cmd) {
+    uint8_t buf[2] = {0x00, cmd}; write(fd, buf, 2);
+}
+static void oled_send_data(int fd, uint8_t data) {
+    uint8_t buf[2] = {0x40, data}; write(fd, buf, 2);
+}
+static void oled_init(int fd) {
+    ioctl(fd, I2C_SLAVE, OLED_ADDR);
+    oled_send_cmd(fd, 0xAE); oled_send_cmd(fd, 0x20); oled_send_cmd(fd, 0x02);
+    oled_send_cmd(fd, 0xA1); oled_send_cmd(fd, 0xC8); 
+    oled_send_cmd(fd, 0x8D); oled_send_cmd(fd, 0x14); oled_send_cmd(fd, 0xAF);
+}
+static void oled_clear(int fd) {
+    ioctl(fd, I2C_SLAVE, OLED_ADDR);
+    for (int page = 0; page < 8; page++) {
+        oled_send_cmd(fd, 0xB0 + page); oled_send_cmd(fd, 0x00); oled_send_cmd(fd, 0x10);
+        for (int col = 0; col < 128; col++) oled_send_data(fd, 0x00);
+    }
+}
+static void oled_set_cursor(int fd, uint8_t row, uint8_t col) {
+    ioctl(fd, I2C_SLAVE, OLED_ADDR);
+    oled_send_cmd(fd, 0xB0 + row);
+    oled_send_cmd(fd, 0x00 | (col & 0x0F));
+    oled_send_cmd(fd, 0x10 | ((col >> 4) & 0x0F));
+}
+static void oled_print_char(int fd, char c) {
+    int idx = 10;
+    if      (c >= '0' && c <= '9') idx = c - '0';
+    else if (c == 'L') idx = 11; else if (c == 'u') idx = 12; else if (c == 'x') idx = 13;
+    else if (c == '.') idx = 14; else if (c == 'O') idx = 15; else if (c == 'N') idx = 16;
+    else if (c == 'F') idx = 17;
+
+    ioctl(fd, I2C_SLAVE, OLED_ADDR);
+    for (int i = 0; i < 5; i++) oled_send_data(fd, font_mini[idx][i]);
+    oled_send_data(fd, 0x00);
+}
+static void oled_print_str(int fd, const char *str) {
+    while (*str) oled_print_char(fd, *str++);
+}
+
+/* ===================== CAC KHOI TIEN ICH ===================== */
+static time_t get_time_s(void) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec;
+}
+
+typedef struct { float buf[LUX_AVG_SAMPLES]; int idx; int count; } LuxFilter;
+static float lux_filter_update(LuxFilter *f, float v) {
+    f->buf[f->idx] = v; f->idx = (f->idx + 1) % LUX_AVG_SAMPLES;
+    if (f->count < LUX_AVG_SAMPLES) f->count++;
+    float s = 0; for (int i = 0; i < f->count; i++) s += f->buf[i];
+    return s / f->count;
+}
+
+typedef struct { int hi; int lo; } PirDebounce;
+static int pir_debounce_update(PirDebounce *d, int raw) {
+    if (raw == 1) { d->hi++; d->lo = 0; if (d->hi >= PIR_DEBOUNCE_COUNT) return 1; } 
+    else { d->lo++; d->hi = 0; if (d->lo >= PIR_DEBOUNCE_COUNT) return 0; }
+    return -1;
+}
+
+static void relay_set(int fd, int on) {
+    char cmd = on ? '1' : '0';
+    write(fd, &cmd, 1);
+    g_relay_state = on;
+}
+
+typedef enum { STATE_IDLE = 0, STATE_ON } LightState;
+
+/* ===================== CHUONG TRINH CHINH ===================== */
+int main(void) {
+    signal(SIGINT,  signal_handler);
+    signal(SIGTERM, signal_handler);
+
+    int fd_i2c, fd_pir;
+    uint8_t i2c_buf[2];
+    char pir_buf[2], oled_str[32];
+
+    LuxFilter   lux_f  = {0};
+    PirDebounce pir_db = {0};
+    LightState  state  = STATE_IDLE;
+
+    time_t last_motion_t = 0;
+    float  lux_avg       = 0.0f;
+    int    pir_confirmed = 0;
+
+
+    int    last_lux_int  = -999;
+    int    last_relay    = -1;
+    int    last_remain   = -999;
+
+
+    fd_i2c       = open(I2C_DEV_PATH,   O_RDWR);
+    g_fd_relay   = open(RELAY_DEV_PATH, O_WRONLY);
+    fd_pir       = open(PIR_DEV_PATH,   O_RDONLY | O_NONBLOCK);
+
+    if (fd_i2c < 0 || g_fd_relay < 0 || fd_pir < 0) {
+        perror("Loi mo thiet bi phan cung"); return -1;
+    }
+
+    oled_init(fd_i2c); oled_clear(fd_i2c);
+
+    ioctl(fd_i2c, I2C_SLAVE, BH1750_ADDR);
+    i2c_buf[0] = 0x01; write(fd_i2c, i2c_buf, 1); usleep(100000);
+    i2c_buf[0] = 0x10; write(fd_i2c, i2c_buf, 1); usleep(180000);
+
+    relay_set(g_fd_relay, 0);
+
+    printf("Bat: < %.0f Lux | Tat: >= %.0f Lux | Timeout: %ds\n\n",
+           LUX_TURN_ON, LUX_TURN_OFF, AUTO_OFF_TIMEOUT_S);
+
+    /* ==================== VONG LAP SIKY KIEN CHINH ==================== */
+    while (g_running) {
+        time_t now = get_time_s();
+
+
+        float lux_raw = lux_avg; 
+        ioctl(fd_i2c, I2C_SLAVE, BH1750_ADDR);
+        if (read(fd_i2c, i2c_buf, 2) == 2)
+            lux_raw = ((i2c_buf[0] << 8) | i2c_buf[1]) / 1.2f;
+        lux_avg = lux_filter_update(&lux_f, lux_raw);
+
+        lseek(fd_pir, 0, SEEK_SET); 
+        ssize_t n = read(fd_pir, pir_buf, 1);
+        if (n > 0) {
+            pir_confirmed = (pir_buf[0] == '1') ? 1 : 0;
+        }
+
+        if (pir_confirmed == 1) last_motion_t = now;
+        int idle_s = (int)(now - last_motion_t);
+
+        switch (state) {
+            case STATE_IDLE:
+                if (pir_confirmed == 1 && lux_avg < LUX_TURN_ON) {
+                    state = STATE_ON;
+                    relay_set(g_fd_relay, 1);
+                    printf("[%lds] IDLE->ON  | %.1f Lux\n", (long)now, lux_avg);
+                    fflush(stdout);
+                }
+                break;
+
+            case STATE_ON:
+                if (lux_avg >= LUX_TURN_OFF) {
+                    state = STATE_IDLE;
+                    relay_set(g_fd_relay, 0);
+                    printf("[%lds] ON->IDLE | %.1f Lux (du sang)\n", (long)now, lux_avg);
+                    fflush(stdout);
+                } else if (idle_s >= AUTO_OFF_TIMEOUT_S) {
+                    state = STATE_IDLE;
+                    relay_set(g_fd_relay, 0);
+                    printf("[%lds] ON->IDLE | %.1f Lux (timeout %ds)\n",
+                           (long)now, lux_avg, AUTO_OFF_TIMEOUT_S);
+                    fflush(stdout);
+                }
+                break;
+        }
+
+        int lux_int = (int)(lux_avg * 10.0f);
+        if (abs(lux_int - last_lux_int) > LUX_DISP_DEADBAND) {
+            snprintf(oled_str, sizeof(oled_str), "%6.1f Lux    ", lux_avg);
+            oled_set_cursor(fd_i2c, 1, 10);
+            oled_print_str(fd_i2c, oled_str);
+            last_lux_int = lux_int;
+        }
+
+        if (g_relay_state != last_relay) {
+            snprintf(oled_str, sizeof(oled_str), "%s   ", g_relay_state ? "ON " : "OFF");
+            oled_set_cursor(fd_i2c, 3, 45);
+            oled_print_str(fd_i2c, oled_str);
+            last_relay = g_relay_state;
+        }
+
+        int remain = (state == STATE_ON) ? (AUTO_OFF_TIMEOUT_S - idle_s) : -1;
+        if (remain < 0 && state == STATE_ON) remain = 0;
+
+        if (remain != last_remain) {
+            if (remain >= 0) snprintf(oled_str, sizeof(oled_str), "%3ds    ", remain);
+            else snprintf(oled_str, sizeof(oled_str), "---    ");
+            oled_set_cursor(fd_i2c, 5, 35);
+            oled_print_str(fd_i2c, oled_str);
+            last_remain = remain;
+        }
+
+
+        usleep(LOOP_INTERVAL_MS * 1000);
+    }
+
+
+    printf("\nDang tat he thong an toan...\n");
+    relay_set(g_fd_relay, 0);
+
+    snprintf(oled_str, sizeof(oled_str), "OFF    ");
+    oled_set_cursor(fd_i2c, 3, 45); oled_print_str(fd_i2c, oled_str);
+    snprintf(oled_str, sizeof(oled_str), "---    ");
+    oled_set_cursor(fd_i2c, 5, 35); oled_print_str(fd_i2c, oled_str);
+
+    close(fd_i2c); close(g_fd_relay); close(fd_pir);
+    return 0;
+}

@@ -1,0 +1,1 @@
+cmd_/home/duycuong/Embedded_OS_Project/drivers/gpio/pir_drv.mod := { echo  /home/duycuong/Embedded_OS_Project/drivers/gpio/pir_drv.o;  echo; } > /home/duycuong/Embedded_OS_Project/drivers/gpio/pir_drv.mod

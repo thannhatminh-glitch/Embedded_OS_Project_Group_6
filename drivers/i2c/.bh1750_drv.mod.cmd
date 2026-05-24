@@ -1,0 +1,1 @@
+cmd_/home/duycuong/Embedded_OS_Project/drivers/i2c/bh1750_drv.mod := { echo  /home/duycuong/Embedded_OS_Project/drivers/i2c/bh1750_drv.o;  echo; } > /home/duycuong/Embedded_OS_Project/drivers/i2c/bh1750_drv.mod

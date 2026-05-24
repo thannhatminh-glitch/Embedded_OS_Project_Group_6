@@ -1,0 +1,1 @@
+cmd_/home/duycuong/Embedded_OS_Project/drivers/gpio/modules.order := {   echo /home/duycuong/Embedded_OS_Project/drivers/gpio/relay_drv.ko;   echo /home/duycuong/Embedded_OS_Project/drivers/gpio/pir_drv.ko; :; } | awk '!x[$$0]++' - > /home/duycuong/Embedded_OS_Project/drivers/gpio/modules.order

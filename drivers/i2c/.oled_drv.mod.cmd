@@ -1,0 +1,1 @@
+cmd_/home/duycuong/Embedded_OS_Project/drivers/i2c/oled_drv.mod := { echo  /home/duycuong/Embedded_OS_Project/drivers/i2c/oled_drv.o;  echo; } > /home/duycuong/Embedded_OS_Project/drivers/i2c/oled_drv.mod

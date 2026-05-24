@@ -1,0 +1,1 @@
+cmd_/home/duycuong/Embedded_OS_Project/drivers/i2c/modules.order := {   echo /home/duycuong/Embedded_OS_Project/drivers/i2c/bh1750_drv.ko;   echo /home/duycuong/Embedded_OS_Project/drivers/i2c/oled_drv.ko; :; } | awk '!x[$$0]++' - > /home/duycuong/Embedded_OS_Project/drivers/i2c/modules.order

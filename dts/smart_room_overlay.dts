@@ -1,0 +1,67 @@
+&am33xx_pinmux {
+    i2c_software_pins: pinmux_i2c_software_pins {
+        pinctrl-single,pins = <
+            0x034 0x37 /* P8_11: gpio1_13 - Mode 7, Rx Active, Pull-up (SDA) */
+            0x030 0x37 /* P8_12: gpio1_12 - Mode 7, Rx Active, Pull-up (SCL) */
+        >;
+    };
+
+
+    relay_pins: pinmux_relay_pins {
+        pinctrl-single,pins = <
+            0x03c 0x0f /* P8_15: gpio1_15 - Mode 7, Rx Disabled, Pull None (Output) */
+        >;
+    };
+
+
+    pir_pins: pinmux_pir_pins {
+        pinctrl-single,pins = <
+            0x038 0x37 /* P8_16: gpio1_14 - Mode 7, Rx Active, Pull-up (Input) */
+        >;
+    };
+};
+
+&{/} {
+
+    i2c_smart_room: i2c-gpio-smart {
+        compatible = "i2c-gpio";
+        pinctrl-names = "default";
+        pinctrl-0 = <&i2c_software_pins>;
+        gpios = <&gpio1 13 0>, /* SDA */
+                <&gpio1 12 0>; /* SCL */
+        i2c-gpio,delay-us = <5>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+
+        bh1750_node: bh1750@23 {
+            compatible = "smartroom,bh1750";
+            reg = <0x23>;
+            status = "okay";
+        };
+
+
+        oled_node: oled@3c {
+            compatible = "smartroom,oled";
+            reg = <0x3c>;
+            status = "okay";
+        };
+    };
+
+
+    relay_device {
+        compatible = "smartroom,relay";
+        pinctrl-names = "default";
+        pinctrl-0 = <&relay_pins>;
+        relay-gpios = <&gpio1 15 0>;
+        status = "okay";
+    };
+
+    pir_device {
+        compatible = "smartroom,pir";
+        pinctrl-names = "default";
+        pinctrl-0 = <&pir_pins>;
+        pir-gpios = <&gpio1 14 0>;
+        status = "okay";
+    };
+};
