@@ -56,8 +56,8 @@ Vòng lặp 500ms thực hiện:
 3. Điều khiển relay theo logic:
 
 ```
-IDLE → ON  : PIR phát hiện người  VÀ  lux < 30
-ON   → IDLE: lux >= 150  HOẶC  không có người trong 300 giây
+IDLE → ON  : PIR phát hiện người  VÀ  lux < 40
+ON   → IDLE: lux >= 70  HOẶC  không có người trong 120 giây
 ```
 
 4. Cập nhật OLED hiển thị: độ sáng hiện tại, trạng thái relay (ON/OFF), thời gian chờ timeout còn lại.
@@ -108,12 +108,6 @@ insmod relay_drv.ko
 insmod pir_drv.ko
 insmod bh1750_drv.ko
 insmod oled_drv.ko
-
-# Tạo device node nếu cần
-mknod /dev/relay_dev  c <major> 0
-mknod /dev/pir_dev    c <major> 0
-mknod /dev/bh1750_dev c <major> 0
-mknod /dev/oled_dev   c <major> 0
 
 # Chạy ứng dụng
 ./smart_room_master
